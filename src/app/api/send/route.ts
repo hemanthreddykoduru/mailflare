@@ -12,16 +12,18 @@ import { getSendErrorStatus } from "./error-utils";
 import { getDb } from "@/db";
 import { agentDraftMetadata, messages } from "@/db/schema";
 import { eq } from "drizzle-orm";
-import { loadMessageAttachmentContents } from "@/lib/email/attachments";
+import { loadMessageAttachmentRefs } from "@/lib/email/attachments";
 import { userOwnsDraft } from "@/app/api/drafts/utils";
 import { getRequestLocale } from "@/lib/i18n/server";
+import { resolveUploadedRequest } from "@/lib/uploads/direct";
 
 export async function POST(request: Request) {
 	const env = getEnv();
 	const user = await requireUser(env, request);
 	let input;
 	try {
-		input = await parseSendRequest(request, requestBodyLimit(await getOutboundAttachmentMaxMb(env)));
+		const limit = requestBodyLimit(await getOutboundAttachmentMaxMb(env));
+		input = await parseSendRequest(await resolveUploadedRequest(env, request, user.id, limit), limit);
 	} catch (error) {
 		const status = error instanceof RequestBodyTooLargeError ? 413 : 400;
 		return NextResponse.json({ error: "Invalid send request" }, { status });
@@ -46,7 +48,7 @@ export async function POST(request: Request) {
 		}
 		const [agent] = await db.select({ draftId: agentDraftMetadata.draftId }).from(agentDraftMetadata).where(eq(agentDraftMetadata.draftId, draftId)).limit(1);
 		if (agent) return NextResponse.json({ error: "Review and confirm this AI draft before sending" }, { status: 409 });
-		attachments.push(...(await loadMessageAttachmentContents(env, draftId)));
+		attachments.push(...(await loadMessageAttachmentRefs(env, draftId)));
 	}
 
 	try {
